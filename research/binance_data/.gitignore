@@ -1,0 +1,12 @@
+# Market data stays out of git: raw Binance files, Parquet and per-candle reports.
+*.zip
+*.zip.CHECKSUM
+*.parquet
+raw/
+parquet/
+reference/
+reports/json/
+reports/compare_1h/
+reports/feb2018_anomaly.json
+.venv/
+__pycache__/

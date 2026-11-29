@@ -1,0 +1,414 @@
+{
+ "BTCUSDT": {
+  "1h": {
+   "misaligned_rows": 43,
+   "first_misaligned_open": "2018-02-09T09:28:14.789Z",
+   "raw_first_misaligned_open": 1518168494789,
+   "offset_from_grid_ms": 1694789,
+   "last_misaligned_open": "2018-02-11T03:28:14.789Z",
+   "first_realigned_open": "2018-02-11T04:00:00.000Z",
+   "offset_consistent": true,
+   "files": [
+    "BTCUSDT-1h-2018-02.zip"
+   ],
+   "irregular_duration_candles": [
+    {
+     "open": "2018-01-04T03:00:00.000Z",
+     "close": "2018-01-04T03:00:14.838Z",
+     "raw_open": 1515034800000,
+     "raw_close": 1515034814838,
+     "duration_ms": 14839
+    },
+    {
+     "open": "2018-02-08T00:00:00.000Z",
+     "close": "2018-02-08T00:28:14.788Z",
+     "raw_open": 1518048000000,
+     "raw_close": 1518049694788,
+     "duration_ms": 1694789
+    },
+    {
+     "open": "2018-02-11T03:28:14.789Z",
+     "close": "2018-02-11T04:00:00.999Z",
+     "raw_open": 1518319694789,
+     "raw_close": 1518321600999,
+     "duration_ms": 1906211
+    }
+   ],
+   "gaps_over_1h": [
+    {
+     "from": "2018-01-04T03:00:00.000Z",
+     "to": "2018-01-04T05:00:00.000Z",
+     "hours": 2.0
+    },
+    {
+     "from": "2018-02-08T00:00:00.000Z",
+     "to": "2018-02-09T09:28:14.789Z",
+     "hours": 33.471
+    }
+   ]
+  },
+  "1m": {
+   "misaligned_rows": 1201,
+   "first_misaligned_open": "2018-02-09T09:59:14.789Z",
+   "raw_first_misaligned_open": 1518170354789,
+   "offset_from_grid_ms": 14789,
+   "last_misaligned_open": "2018-02-10T05:59:14.789Z",
+   "first_realigned_open": "2018-02-10T06:15:00.000Z",
+   "offset_consistent": true,
+   "files": [
+    "BTCUSDT-1m-2018-02.zip"
+   ],
+   "irregular_duration_candles": [
+    {
+     "open": "2018-01-04T03:00:00.000Z",
+     "close": "2018-01-04T03:00:14.838Z",
+     "raw_open": 1515034800000,
+     "raw_close": 1515034814838,
+     "duration_ms": 14839
+    },
+    {
+     "open": "2018-02-08T00:28:00.000Z",
+     "close": "2018-02-08T00:28:14.788Z",
+     "raw_open": 1518049680000,
+     "raw_close": 1518049694788,
+     "duration_ms": 14789
+    },
+    {
+     "open": "2018-02-10T05:59:14.789Z",
+     "close": "2018-02-10T05:59:59.999Z",
+     "raw_open": 1518242354789,
+     "raw_close": 1518242399999,
+     "duration_ms": 45211
+    },
+    {
+     "open": "2018-02-11T04:00:00.000Z",
+     "close": "2018-02-11T04:00:00.999Z",
+     "raw_open": 1518321600000,
+     "raw_close": 1518321600999,
+     "duration_ms": 1000
+    }
+   ],
+   "gaps_over_1h": [
+    {
+     "from": "2018-01-04T03:00:00.000Z",
+     "to": "2018-01-04T05:06:00.000Z",
+     "hours": 2.1
+    },
+    {
+     "from": "2018-02-08T00:28:00.000Z",
+     "to": "2018-02-09T09:59:14.789Z",
+     "hours": 33.521
+    }
+   ]
+  }
+ },
+ "ETHUSDT": {
+  "1h": {
+   "misaligned_rows": 43,
+   "first_misaligned_open": "2018-02-09T09:28:14.800Z",
+   "raw_first_misaligned_open": 1518168494800,
+   "offset_from_grid_ms": 1694800,
+   "last_misaligned_open": "2018-02-11T03:28:14.800Z",
+   "first_realigned_open": "2018-02-11T04:00:00.000Z",
+   "offset_consistent": true,
+   "files": [
+    "ETHUSDT-1h-2018-02.zip"
+   ],
+   "irregular_duration_candles": [
+    {
+     "open": "2018-01-04T03:00:00.000Z",
+     "close": "2018-01-04T03:00:14.849Z",
+     "raw_open": 1515034800000,
+     "raw_close": 1515034814849,
+     "duration_ms": 14850
+    },
+    {
+     "open": "2018-02-08T00:00:00.000Z",
+     "close": "2018-02-08T00:28:14.799Z",
+     "raw_open": 1518048000000,
+     "raw_close": 1518049694799,
+     "duration_ms": 1694800
+    },
+    {
+     "open": "2018-02-11T03:28:14.800Z",
+     "close": "2018-02-11T04:00:00.999Z",
+     "raw_open": 1518319694800,
+     "raw_close": 1518321600999,
+     "duration_ms": 1906200
+    }
+   ],
+   "gaps_over_1h": [
+    {
+     "from": "2018-01-04T03:00:00.000Z",
+     "to": "2018-01-04T05:00:00.000Z",
+     "hours": 2.0
+    },
+    {
+     "from": "2018-02-08T00:00:00.000Z",
+     "to": "2018-02-09T09:28:14.800Z",
+     "hours": 33.471
+    }
+   ]
+  },
+  "1m": {
+   "misaligned_rows": 1201,
+   "first_misaligned_open": "2018-02-09T09:59:14.800Z",
+   "raw_first_misaligned_open": 1518170354800,
+   "offset_from_grid_ms": 14800,
+   "last_misaligned_open": "2018-02-10T05:59:14.800Z",
+   "first_realigned_open": "2018-02-10T06:15:00.000Z",
+   "offset_consistent": true,
+   "files": [
+    "ETHUSDT-1m-2018-02.zip"
+   ],
+   "irregular_duration_candles": [
+    {
+     "open": "2018-01-04T03:00:00.000Z",
+     "close": "2018-01-04T03:00:14.849Z",
+     "raw_open": 1515034800000,
+     "raw_close": 1515034814849,
+     "duration_ms": 14850
+    },
+    {
+     "open": "2018-02-08T00:28:00.000Z",
+     "close": "2018-02-08T00:28:14.799Z",
+     "raw_open": 1518049680000,
+     "raw_close": 1518049694799,
+     "duration_ms": 14800
+    },
+    {
+     "open": "2018-02-10T05:59:14.800Z",
+     "close": "2018-02-10T05:59:59.999Z",
+     "raw_open": 1518242354800,
+     "raw_close": 1518242399999,
+     "duration_ms": 45200
+    },
+    {
+     "open": "2018-02-11T04:00:00.000Z",
+     "close": "2018-02-11T04:00:00.999Z",
+     "raw_open": 1518321600000,
+     "raw_close": 1518321600999,
+     "duration_ms": 1000
+    }
+   ],
+   "gaps_over_1h": [
+    {
+     "from": "2018-01-04T03:00:00.000Z",
+     "to": "2018-01-04T05:06:00.000Z",
+     "hours": 2.1
+    },
+    {
+     "from": "2018-02-08T00:28:00.000Z",
+     "to": "2018-02-09T09:59:14.800Z",
+     "hours": 33.521
+    }
+   ]
+  }
+ },
+ "BNBUSDT": {
+  "1h": {
+   "misaligned_rows": 43,
+   "first_misaligned_open": "2018-02-09T09:28:15.787Z",
+   "raw_first_misaligned_open": 1518168495787,
+   "offset_from_grid_ms": 1695787,
+   "last_misaligned_open": "2018-02-11T03:28:15.787Z",
+   "first_realigned_open": "2018-02-11T04:00:00.000Z",
+   "offset_consistent": true,
+   "files": [
+    "BNBUSDT-1h-2018-02.zip"
+   ],
+   "irregular_duration_candles": [
+    {
+     "open": "2018-01-04T03:00:00.000Z",
+     "close": "2018-01-04T03:00:15.836Z",
+     "raw_open": 1515034800000,
+     "raw_close": 1515034815836,
+     "duration_ms": 15837
+    },
+    {
+     "open": "2018-02-08T00:00:00.000Z",
+     "close": "2018-02-08T00:28:15.786Z",
+     "raw_open": 1518048000000,
+     "raw_close": 1518049695786,
+     "duration_ms": 1695787
+    },
+    {
+     "open": "2018-02-11T03:28:15.787Z",
+     "close": "2018-02-11T04:00:00.999Z",
+     "raw_open": 1518319695787,
+     "raw_close": 1518321600999,
+     "duration_ms": 1905213
+    }
+   ],
+   "gaps_over_1h": [
+    {
+     "from": "2018-01-04T03:00:00.000Z",
+     "to": "2018-01-04T05:00:00.000Z",
+     "hours": 2.0
+    },
+    {
+     "from": "2018-02-08T00:00:00.000Z",
+     "to": "2018-02-09T09:28:15.787Z",
+     "hours": 33.471
+    }
+   ]
+  },
+  "1m": {
+   "misaligned_rows": 1201,
+   "first_misaligned_open": "2018-02-09T09:59:15.787Z",
+   "raw_first_misaligned_open": 1518170355787,
+   "offset_from_grid_ms": 15787,
+   "last_misaligned_open": "2018-02-10T05:59:15.787Z",
+   "first_realigned_open": "2018-02-10T06:15:00.000Z",
+   "offset_consistent": true,
+   "files": [
+    "BNBUSDT-1m-2018-02.zip"
+   ],
+   "irregular_duration_candles": [
+    {
+     "open": "2018-01-04T03:00:00.000Z",
+     "close": "2018-01-04T03:00:15.836Z",
+     "raw_open": 1515034800000,
+     "raw_close": 1515034815836,
+     "duration_ms": 15837
+    },
+    {
+     "open": "2018-02-08T00:28:00.000Z",
+     "close": "2018-02-08T00:28:15.786Z",
+     "raw_open": 1518049680000,
+     "raw_close": 1518049695786,
+     "duration_ms": 15787
+    },
+    {
+     "open": "2018-02-10T05:59:15.787Z",
+     "close": "2018-02-10T05:59:59.999Z",
+     "raw_open": 1518242355787,
+     "raw_close": 1518242399999,
+     "duration_ms": 44213
+    },
+    {
+     "open": "2018-02-11T04:00:00.000Z",
+     "close": "2018-02-11T04:00:00.999Z",
+     "raw_open": 1518321600000,
+     "raw_close": 1518321600999,
+     "duration_ms": 1000
+    }
+   ],
+   "gaps_over_1h": [
+    {
+     "from": "2018-01-04T03:00:00.000Z",
+     "to": "2018-01-04T05:06:00.000Z",
+     "hours": 2.1
+    },
+    {
+     "from": "2018-02-08T00:28:00.000Z",
+     "to": "2018-02-09T09:59:15.787Z",
+     "hours": 33.521
+    }
+   ]
+  }
+ },
+ "LTCUSDT": {
+  "1h": {
+   "misaligned_rows": 43,
+   "first_misaligned_open": "2018-02-09T09:28:16.812Z",
+   "raw_first_misaligned_open": 1518168496812,
+   "offset_from_grid_ms": 1696812,
+   "last_misaligned_open": "2018-02-11T03:28:16.812Z",
+   "first_realigned_open": "2018-02-11T04:00:00.000Z",
+   "offset_consistent": true,
+   "files": [
+    "LTCUSDT-1h-2018-02.zip"
+   ],
+   "irregular_duration_candles": [
+    {
+     "open": "2018-01-04T03:00:00.000Z",
+     "close": "2018-01-04T03:00:16.865Z",
+     "raw_open": 1515034800000,
+     "raw_close": 1515034816865,
+     "duration_ms": 16866
+    },
+    {
+     "open": "2018-02-08T00:00:00.000Z",
+     "close": "2018-02-08T00:28:16.811Z",
+     "raw_open": 1518048000000,
+     "raw_close": 1518049696811,
+     "duration_ms": 1696812
+    },
+    {
+     "open": "2018-02-11T03:28:16.812Z",
+     "close": "2018-02-11T04:00:00.999Z",
+     "raw_open": 1518319696812,
+     "raw_close": 1518321600999,
+     "duration_ms": 1904188
+    }
+   ],
+   "gaps_over_1h": [
+    {
+     "from": "2018-01-04T03:00:00.000Z",
+     "to": "2018-01-04T05:00:00.000Z",
+     "hours": 2.0
+    },
+    {
+     "from": "2018-02-08T00:00:00.000Z",
+     "to": "2018-02-09T09:28:16.812Z",
+     "hours": 33.471
+    }
+   ]
+  },
+  "1m": {
+   "misaligned_rows": 1201,
+   "first_misaligned_open": "2018-02-09T09:59:16.812Z",
+   "raw_first_misaligned_open": 1518170356812,
+   "offset_from_grid_ms": 16812,
+   "last_misaligned_open": "2018-02-10T05:59:16.812Z",
+   "first_realigned_open": "2018-02-10T06:15:00.000Z",
+   "offset_consistent": true,
+   "files": [
+    "LTCUSDT-1m-2018-02.zip"
+   ],
+   "irregular_duration_candles": [
+    {
+     "open": "2018-01-04T03:00:00.000Z",
+     "close": "2018-01-04T03:00:16.865Z",
+     "raw_open": 1515034800000,
+     "raw_close": 1515034816865,
+     "duration_ms": 16866
+    },
+    {
+     "open": "2018-02-08T00:28:00.000Z",
+     "close": "2018-02-08T00:28:16.811Z",
+     "raw_open": 1518049680000,
+     "raw_close": 1518049696811,
+     "duration_ms": 16812
+    },
+    {
+     "open": "2018-02-10T05:59:16.812Z",
+     "close": "2018-02-10T05:59:59.999Z",
+     "raw_open": 1518242356812,
+     "raw_close": 1518242399999,
+     "duration_ms": 43188
+    },
+    {
+     "open": "2018-02-11T03:59:00.000Z",
+     "close": "2018-02-11T04:00:00.999Z",
+     "raw_open": 1518321540000,
+     "raw_close": 1518321600999,
+     "duration_ms": 61000
+    }
+   ],
+   "gaps_over_1h": [
+    {
+     "from": "2018-01-04T03:00:00.000Z",
+     "to": "2018-01-04T05:06:00.000Z",
+     "hours": 2.1
+    },
+    {
+     "from": "2018-02-08T00:28:00.000Z",
+     "to": "2018-02-09T09:59:16.812Z",
+     "hours": 33.521
+    }
+   ]
+  }
+ }
+}
