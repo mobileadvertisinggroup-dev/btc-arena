@@ -3,7 +3,8 @@
 Usage: python3 -I build.py <data_root> <SYMBOL>
 Never fills gaps, never shifts timestamps. Anomalies are flagged, not fixed.
 """
-import glob, io, json, os, sys, zipfile, hashlib
+import csv, io, json, os, sys, zipfile, hashlib, re
+from pathlib import Path
 import numpy as np
 import pyarrow as pa, pyarrow.compute as pc, pyarrow.csv as pcsv, pyarrow.parquet as pq
 
@@ -33,12 +34,55 @@ def sha256(path):
     return h.hexdigest()
 
 
+def verified_inputs(iv):
+    """Offline only: enforce the pinned manifest and refuse unlisted inputs."""
+    root = Path(RAW).resolve()
+    paths = {}
+    seen = set()
+    with open(Path(ROOT) / "manifest/download_manifest.csv", newline="") as f:
+        for row in csv.DictReader(f):
+            kind, interval, symbol, rel = (row[k] for k in ("kind", "interval", "symbol", "file"))
+            if kind not in ("monthly", "daily") or interval not in STEP or not re.fullmatch(r"[A-Z0-9]+", symbol):
+                raise ValueError("Invalid manifest identity")
+            date_pattern = r"\d{4}-\d{2}" if kind == "monthly" else r"\d{4}-\d{2}-\d{2}"
+            name = Path(rel).name
+            if not re.fullmatch(re.escape(f"{symbol}-{interval}-") + date_pattern + r"\.zip", name):
+                raise ValueError("Invalid manifest filename")
+            if rel != f"{kind}/{interval}/{symbol}/{name}" or rel in seen:
+                raise ValueError("Invalid or duplicate manifest path")
+            seen.add(rel)
+            expected_url = f"https://data.binance.vision/data/spot/{kind}/klines/{symbol}/{interval}/{name}"
+            want = row["sha256_official"]
+            if (row["source_url"] != expected_url or not re.fullmatch(r"[0-9a-f]{64}", want)
+                    or row["sha256_local"] != want or row["checksum_match"] != "True"):
+                raise ValueError("Invalid manifest provenance")
+            if symbol != SYM or interval != iv:
+                continue
+            p = root / rel
+            cp = Path(str(p) + ".CHECKSUM")
+            if p.resolve() != p or cp.resolve() != cp or not p.is_file() or not cp.is_file():
+                raise ValueError(f"Missing or unsafe input: {rel}")
+            tokens = cp.read_text().split()
+            if (len(tokens) != 2 or tokens[0] != want or tokens[1].lstrip("*") != name
+                    or p.stat().st_size != int(row["bytes"]) or sha256(p) != want):
+                raise ValueError(f"Input verification failed: {rel}")
+            paths[rel] = p
+    actual = {str(p.relative_to(root)) for kind in ("monthly", "daily")
+              for p in (root / kind / iv / SYM).glob("*.zip")}
+    if not paths or actual != set(paths):
+        raise ValueError("Manifest and local ZIP set differ")
+    return [str(paths[k]) for k in sorted(paths, key=lambda k: (k.startswith("daily/"), k))]
+
+
 def load(iv):
-    files = sorted(glob.glob(f"{RAW}/monthly/{iv}/{SYM}/*.zip")) + sorted(glob.glob(f"{RAW}/daily/{iv}/{SYM}/*.zip"))
+    files = verified_inputs(iv)
     parts = []
     for f in files:
         with zipfile.ZipFile(f) as z:
-            data = z.read(z.namelist()[0])
+            member = Path(f).with_suffix(".csv").name
+            if z.namelist() != [member]:
+                raise ValueError(f"Unexpected ZIP contents: {f}")
+            data = z.read(member)
         t = pcsv.read_csv(io.BytesIO(data), read_options=pcsv.ReadOptions(autogenerate_column_names=True),
                           convert_options=pcsv.ConvertOptions(column_types={f"f{i}": pa.string() for i in range(12)}))
         t = t.append_column("source_file", pa.array([os.path.relpath(f, RAW)] * len(t)))
@@ -86,7 +130,10 @@ def checks(t, step):
     t = t.filter(pa.array(keep)); o = t["open_time_ms"].to_numpy(); c = t["close_time_ms"].to_numpy()
 
     misaligned = (o % step) != 0
-    irregular_dur = (c - o) != step - 1
+    ro = t["raw_open_time"].to_numpy(); rc = t["raw_close_time"].to_numpy()
+    us = ro > 10**14
+    irregular_dur = ((rc > 10**14) != us) | ((rc - ro) != np.where(us, step * 1000 - 1, step - 1))
+    misaligned |= us & ((ro % 1000) != 0)
     D = lambda n: t[n]
     hi_bad = pc.or_(pc.less(D("high"), D("open")), pc.less(D("high"), D("close")))
     lo_bad = pc.or_(pc.greater(D("low"), D("open")), pc.greater(D("low"), D("close")))
@@ -162,13 +209,19 @@ def aggregate(m1, tf):
     t = m1.select(["open", "high", "low", "close", "volume", "quote_volume", "trades",
                    "taker_buy_base_volume", "taker_buy_quote_volume"])
     t = t.append_column("bucket", pa.array(b)).append_column("bucket_end", pa.array(e))
+    bad = (mis != 0)
+    for flag in ("is_misaligned", "is_irregular_duration", "is_invalid_ohlcv"):
+        bad |= m1[flag].to_numpy(zero_copy_only=False)
+    # Duplicate/conflicting opens cannot substitute for missing grid minutes.
+    bad |= np.r_[False, o[1:] == o[:-1]]
     t = t.append_column("mis", pa.array(mis)).append_column("one", pa.array(np.ones(len(o), np.int64)))
+    t = t.append_column("bad", pa.array(bad.astype(np.int64)))
     t = t.append_column("idx", pa.array(np.arange(len(o), dtype=np.int64)))  # rows are sorted by time
     g = t.group_by("bucket", use_threads=False).aggregate([
         ("idx", "min"), ("high", "max"), ("low", "min"), ("idx", "max"),
         ("volume", "sum"), ("quote_volume", "sum"), ("trades", "sum"),
         ("taker_buy_base_volume", "sum"), ("taker_buy_quote_volume", "sum"),
-        ("one", "sum"), ("mis", "sum"), ("bucket_end", "max")])
+        ("one", "sum"), ("mis", "sum"), ("bad", "sum"), ("bucket_end", "max")])
     g = g.sort_by("bucket")
     bk, be = g["bucket"].to_numpy(), g["bucket_end_max"].to_numpy()
     expected = (be - bk) // MIN; n = g["one_sum"].to_numpy()
@@ -180,7 +233,7 @@ def aggregate(m1, tf):
         "taker_buy_base_volume": g["taker_buy_base_volume_sum"],
         "taker_buy_quote_volume": g["taker_buy_quote_volume_sum"],
         "n_1m_candles": g["one_sum"], "expected_1m_candles": pa.array(expected),
-        "is_complete": pa.array(n == expected), "has_misaligned_1m_source": pa.array(g["mis_sum"].to_numpy() > 0)})
+        "is_complete": pa.array((n == expected) & (g["bad_sum"].to_numpy() == 0)), "has_misaligned_1m_source": pa.array(g["mis_sum"].to_numpy() > 0)})
     return out
 
 
@@ -233,7 +286,10 @@ def main():
     for iv in ("1m", "1h"):
         t, info = load(iv)
         t, flags, rep = checks(t, STEP[iv])
-        rep.update(info); report["datasets"][iv] = rep; tabs[iv] = t
+        rep.update(info); report["datasets"][iv] = rep
+        tabs[iv] = t
+        for flag, values in flags.items():
+            tabs[iv] = tabs[iv].append_column(flag, pa.array(values))
         ft = to_float_table(t, flags)
         report["outputs"].append(write(ft, f"{ROOT}/parquet/official/{iv}/{SYM}.parquet",
                                        {"symbol": SYM, "interval": iv, "source": "data.binance.vision spot klines",
