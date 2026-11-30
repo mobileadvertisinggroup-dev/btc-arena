@@ -4,16 +4,17 @@ Usage: python3 -I build.py <data_root> <SYMBOL>
 Never fills gaps, never shifts timestamps. Anomalies are flagged, not fixed.
 """
 import csv, io, json, os, sys, zipfile, hashlib, re
+from datetime import date
 from pathlib import Path
 import numpy as np
 import pyarrow as pa, pyarrow.compute as pc, pyarrow.csv as pcsv, pyarrow.parquet as pq
 
-ROOT = SYM = RAW = None  # set by configure()
+ROOT = SYM = None  # set by configure()
 
 
 def configure(root, sym):
-    global ROOT, SYM, RAW
-    ROOT, SYM, RAW = root, sym, f"{root}/raw"
+    global ROOT, SYM
+    ROOT, SYM = root, sym
 DEC = pa.decimal128(38, 8)
 DEC_COLS = {"open": 1, "high": 2, "low": 3, "close": 4, "volume": 5,
             "quote_volume": 7, "taker_buy_base_volume": 9, "taker_buy_quote_volume": 10}
@@ -34,63 +35,124 @@ def sha256(path):
     return h.hexdigest()
 
 
-def verified_inputs(iv):
-    """Offline only: enforce the pinned manifest and refuse unlisted inputs."""
-    root = Path(RAW).resolve()
+def _manifest_inputs(iv):
+    """Validate the manifest and enumerate only the selected ZIPs before reading any."""
+    root = Path(ROOT).resolve() / "raw"
+    if root.is_symlink():
+        raise ValueError("Unsafe raw directory")
     paths = {}
     seen = set()
-    with open(Path(ROOT) / "manifest/download_manifest.csv", newline="") as f:
-        for row in csv.DictReader(f):
+    manifest = root.parent / "manifest/download_manifest.csv"
+    if manifest.resolve() != manifest or not manifest.is_file():
+        raise ValueError("Missing or unsafe download manifest")
+    with manifest.open(encoding="utf-8", newline="") as f:
+        reader = csv.DictReader(f, strict=True)
+        fields = reader.fieldnames or []
+        required = {"kind", "interval", "symbol", "file", "source_url", "bytes",
+                    "sha256_official", "sha256_local", "checksum_match"}
+        if not required.issubset(fields) or len(fields) != len(set(fields)):
+            raise ValueError("Invalid manifest columns")
+        for row in reader:
+            if None in row or any(value is None for value in row.values()):
+                raise ValueError("Invalid manifest row")
             kind, interval, symbol, rel = (row[k] for k in ("kind", "interval", "symbol", "file"))
             if kind not in ("monthly", "daily") or interval not in STEP or not re.fullmatch(r"[A-Z0-9]+", symbol):
                 raise ValueError("Invalid manifest identity")
             date_pattern = r"\d{4}-\d{2}" if kind == "monthly" else r"\d{4}-\d{2}-\d{2}"
             name = Path(rel).name
-            if not re.fullmatch(re.escape(f"{symbol}-{interval}-") + date_pattern + r"\.zip", name):
+            match = re.fullmatch(re.escape(f"{symbol}-{interval}-") + f"({date_pattern})" + r"\.zip", name)
+            if not match:
                 raise ValueError("Invalid manifest filename")
+            period = match[1]
+            try:
+                date.fromisoformat(period + ("-01" if kind == "monthly" else ""))
+            except ValueError as err:
+                raise ValueError("Invalid manifest period") from err
             if rel != f"{kind}/{interval}/{symbol}/{name}" or rel in seen:
                 raise ValueError("Invalid or duplicate manifest path")
             seen.add(rel)
             expected_url = f"https://data.binance.vision/data/spot/{kind}/klines/{symbol}/{interval}/{name}"
             want = row["sha256_official"]
             if (row["source_url"] != expected_url or not re.fullmatch(r"[0-9a-f]{64}", want)
-                    or row["sha256_local"] != want or row["checksum_match"] != "True"):
+                    or row["sha256_local"] != want or row["checksum_match"] != "True"
+                    or not re.fullmatch(r"[1-9][0-9]*", row["bytes"])):
                 raise ValueError("Invalid manifest provenance")
             if symbol != SYM or interval != iv:
                 continue
-            p = root / rel
-            cp = Path(str(p) + ".CHECKSUM")
-            if p.resolve() != p or cp.resolve() != cp or not p.is_file() or not cp.is_file():
-                raise ValueError(f"Missing or unsafe input: {rel}")
-            tokens = cp.read_text().split()
-            if (len(tokens) != 2 or tokens[0] != want or tokens[1].lstrip("*") != name
-                    or p.stat().st_size != int(row["bytes"]) or sha256(p) != want):
-                raise ValueError(f"Input verification failed: {rel}")
-            paths[rel] = p
-    actual = {str(p.relative_to(root)) for kind in ("monthly", "daily")
-              for p in (root / kind / iv / SYM).glob("*.zip")}
+            paths[rel] = (root / rel, want, int(row["bytes"]), period)
+    directories = [root / kind / iv / SYM for kind in ("monthly", "daily")]
+    if any(directory.resolve() != directory for directory in directories):
+        raise ValueError("Unsafe raw input directory")
+    actual = {p.relative_to(root).as_posix() for directory in directories for p in directory.glob("*.zip")}
     if not paths or actual != set(paths):
         raise ValueError("Manifest and local ZIP set differ")
-    return [str(paths[k]) for k in sorted(paths, key=lambda k: (k.startswith("daily/"), k))]
+    return [paths[k] for k in sorted(paths, key=lambda k: (k.startswith("daily/"), k))]
+
+
+def _verified_zip(path, want, size):
+    sidecar = path.with_name(path.name + ".CHECKSUM")
+    if any(p.resolve() != p or not p.is_file() for p in (path, sidecar)):
+        raise ValueError(f"Missing or unsafe input: {path.name}")
+    tokens = sidecar.read_text(encoding="ascii").split()
+    if len(tokens) != 2 or tokens[0] != want or tokens[1].removeprefix("*") != path.name:
+        raise ValueError(f"Input verification failed: {path.name}")
+    with path.open("rb") as f:
+        if os.fstat(f.fileno()).st_size != size:
+            raise ValueError(f"Input verification failed: {path.name}")
+        data = f.read(size + 1)
+    if len(data) != size or hashlib.sha256(data).hexdigest() != want:
+        raise ValueError(f"Input verification failed: {path.name}")
+    return data
+
+
+def verified_inputs(iv):
+    """Return paths whose ZIP bytes and local checksum match the snapshot."""
+    sources = _manifest_inputs(iv)
+    for path, digest, size, _ in sources:
+        _verified_zip(path, digest, size)
+    return [str(path) for path, _, _, _ in sources]
+
+
+def verified_csvs(iv, *, filenames=None):
+    """Yield only CSV members from the exact bytes verified against the manifest."""
+    sources = _manifest_inputs(iv)
+    if filenames is not None:
+        sources = [s for s in sources if s[0].name in filenames]
+        if {s[0].name for s in sources} != filenames:
+            raise ValueError("Requested archive is absent from the manifest")
+    for path, digest, size, period in sources:
+        member = path.with_suffix(".csv").name
+        with zipfile.ZipFile(io.BytesIO(_verified_zip(path, digest, size))) as z:
+            members = z.infolist()
+            if len(members) != 1 or members[0].filename != member:
+                raise ValueError(f"Unexpected ZIP contents: {path.name}")
+            data = z.read(members[0])
+        yield path, period, data
 
 
 def load(iv):
-    files = verified_inputs(iv)
     parts = []
-    for f in files:
-        with zipfile.ZipFile(f) as z:
-            member = Path(f).with_suffix(".csv").name
-            if z.namelist() != [member]:
-                raise ValueError(f"Unexpected ZIP contents: {f}")
-            data = z.read(member)
+    header_rows = 0
+    raw = Path(ROOT).resolve() / "raw"
+    for f, period, data in verified_csvs(iv):
         t = pcsv.read_csv(io.BytesIO(data), read_options=pcsv.ReadOptions(autogenerate_column_names=True),
                           convert_options=pcsv.ConvertOptions(column_types={f"f{i}": pa.string() for i in range(12)}))
-        t = t.append_column("source_file", pa.array([os.path.relpath(f, RAW)] * len(t)))
+        if t.column_names != [f"f{i}" for i in range(12)]:
+            raise ValueError(f"Unexpected CSV columns: {f.name}")
+        first = t["f0"][0].as_py() if len(t) else None
+        if first and first.strip().lower().replace(" ", "_") == "open_time":
+            header_rows += 1
+            t = t.slice(1)
+        if not len(t) or not pc.all(pc.fill_null(pc.match_substring_regex(t["f0"], r"^[0-9]+$"), False)).as_py():
+            raise ValueError(f"Missing rows or invalid opening timestamp: {f.name}")
+        raw_open = pc.cast(t["f0"], pa.int64()).to_numpy()
+        ms = (raw_open // 1000) if period >= "2025-01" else raw_open
+        days = ms.astype("datetime64[ms]").astype("datetime64[D]" if len(period) == 10 else "datetime64[M]")
+        if np.any(days != np.datetime64(period)) or np.any((raw_open > 10**14) != (period >= "2025-01")):
+            raise ValueError(f"Opening timestamp outside manifest period: {f.name}")
+        t = t.append_column("source_file", pa.array([f.relative_to(raw).as_posix()] * len(t)))
         parts.append(t)
     t = pa.concat_tables(parts)
-    is_data = pc.match_substring_regex(t["f0"], r"^[0-9]+$")
-    header_rows = len(t) - pc.sum(is_data).as_py()
-    t = t.filter(is_data)
     raw_open = pc.cast(t["f0"], pa.int64()); raw_close = pc.cast(t["f6"], pa.int64())
     ro, rc = raw_open.to_numpy(), raw_close.to_numpy()
     us = ro > 10**14                       # Binance switched spot files to microseconds from 2025-01
@@ -104,14 +166,18 @@ def load(iv):
     cols["source_file"] = t["source_file"]
     out = pa.table(cols)
     idx = pc.sort_indices(out, [("open_time_ms", "ascending"), ("raw_open_time", "ascending")])
-    info = {"source_files": len(files), "header_rows_skipped": int(header_rows),
+    info = {"source_files": len(parts), "header_rows_skipped": header_rows,
             "rows_ms_unit": int((~us).sum()), "rows_us_unit": int(us.sum()),
             "us_open_with_submillisecond_part": int(((ro % 1000) != 0)[us].sum())}
     return out.take(idx), info
 
 
 def checks(t, step):
+    if any(t[n].null_count for n in t.column_names):
+        raise ValueError("Null value in source candle data")
     o = t["open_time_ms"].to_numpy(); c = t["close_time_ms"].to_numpy()
+    if np.any(o[1:] < o[:-1]):
+        raise ValueError("Source candles must be sorted by opening time")
     # duplicates
     vals, counts = np.unique(o, return_counts=True)
     dup_keys = vals[counts > 1]
@@ -149,18 +215,19 @@ def checks(t, step):
     zero_vol = np.asarray(pc.equal(D("volume"), zero))
     null_cells = sum(t[n].null_count for n in t.column_names)
 
-    d = np.diff(o); gi = np.nonzero(d != step)[0]
+    d = np.diff(o); gi = np.nonzero((d > 0) & (d != step))[0]
     gaps = [{"after_open_time": iso(o[i]), "next_open_time": iso(o[i+1]), "gap_ms": int(d[i]),
-             "missing_slots": round(float(d[i]) / step - 1, 4),
+             "missing_slots": max(0, round(float(d[i]) / step - 1, 4)),
              "kind": "missing" if (d[i] % step == 0 and not misaligned[i] and not misaligned[i+1]) else "irregular"}
             for i in gi]
     a = o[~misaligned]
-    expected = int((a[-1] - a[0]) // step + 1)
+    expected = int((a[-1] - a[0]) // step + 1) if len(a) else 0
     missing_aligned = expected - len(np.unique(a))
     invalid_rows = [{"open_time": iso(o[i]), "open": str(t["open"][i]), "high": str(t["high"][i]),
                      "low": str(t["low"][i]), "close": str(t["close"][i]), "volume": str(t["volume"][i])}
                     for i in np.nonzero(invalid)[0][:50]]
-    rep = {"rows": len(t), "first_open_time": iso(o[0]), "last_open_time": iso(o[-1]),
+    rep = {"rows": len(t), "first_open_time": iso(o[0]) if len(o) else None,
+           "last_open_time": iso(o[-1]) if len(o) else None,
            "exact_duplicate_rows_removed": exact_dup_rows, "conflicting_duplicate_keys": conflicting,
            "misaligned_rows": int(misaligned.sum()), "irregular_duration_rows": int(irregular_dur.sum()),
            "invalid_ohlcv_rows": int(invalid.sum()), "invalid_ohlcv_examples": invalid_rows,
@@ -169,7 +236,7 @@ def checks(t, step):
                 for i in np.nonzero(irregular_dur)[0][:60]],
            "zero_volume_rows": int(zero_vol.sum()), "null_cells": int(null_cells),
            "expected_aligned_slots": expected, "missing_aligned_slots": int(missing_aligned),
-           "coverage_pct_aligned": round(100 * (expected - missing_aligned) / expected, 5),
+           "coverage_pct_aligned": round(100 * (expected - missing_aligned) / expected, 5) if expected else None,
            "gap_events": len(gaps), "gaps": gaps}
     flags = {"is_misaligned": misaligned, "is_irregular_duration": irregular_dur,
              "is_invalid_ohlcv": invalid, "is_zero_volume": zero_vol}
@@ -198,6 +265,8 @@ def write(table, path, meta):
 
 def aggregate(m1, tf):
     o = m1["open_time_ms"].to_numpy()
+    if m1["open_time_ms"].null_count or np.any(o[1:] < o[:-1]):
+        raise ValueError("Minute candles must have non-null openings sorted by time")
     if tf == "1M":
         months = o.astype("datetime64[ms]").astype("datetime64[M]")
         b = months.astype("datetime64[ms]").astype(np.int64)
@@ -205,16 +274,19 @@ def aggregate(m1, tf):
     else:
         size, anc = DERIVED[tf], ANCHOR.get(tf, 0)
         b = (o - anc) // size * size + anc; e = b + size
-    mis = ((o % MIN) != 0).astype(np.int64)
+    mis = ((o % MIN) != 0) | pc.fill_null(m1["is_misaligned"], True).to_numpy(zero_copy_only=False)
     t = m1.select(["open", "high", "low", "close", "volume", "quote_volume", "trades",
                    "taker_buy_base_volume", "taker_buy_quote_volume"])
     t = t.append_column("bucket", pa.array(b)).append_column("bucket_end", pa.array(e))
-    bad = (mis != 0)
-    for flag in ("is_misaligned", "is_irregular_duration", "is_invalid_ohlcv"):
-        bad |= m1[flag].to_numpy(zero_copy_only=False)
+    bad = mis.copy()
+    for flag in ("is_irregular_duration", "is_invalid_ohlcv"):
+        bad |= pc.fill_null(m1[flag], True).to_numpy(zero_copy_only=False)
+    for col in t.columns:
+        if col.null_count:
+            bad |= pc.is_null(col).to_numpy(zero_copy_only=False)
     # Duplicate/conflicting opens cannot substitute for missing grid minutes.
-    bad |= np.r_[False, o[1:] == o[:-1]]
-    t = t.append_column("mis", pa.array(mis)).append_column("one", pa.array(np.ones(len(o), np.int64)))
+    bad[1:] |= o[1:] == o[:-1]
+    t = t.append_column("mis", pa.array(mis.astype(np.int64))).append_column("one", pa.array(np.ones(len(o), np.int64)))
     t = t.append_column("bad", pa.array(bad.astype(np.int64)))
     t = t.append_column("idx", pa.array(np.arange(len(o), dtype=np.int64)))  # rows are sorted by time
     g = t.group_by("bucket", use_threads=False).aggregate([

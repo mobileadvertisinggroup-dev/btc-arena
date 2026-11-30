@@ -1,5 +1,6 @@
 """Synthetic-data tests for the Binance data pipeline. Run: python3 -m pytest -q tests"""
 import csv, hashlib, io, json, os, subprocess, sys, zipfile
+from pathlib import Path
 import numpy as np, pyarrow as pa, pyarrow.parquet as pq, pytest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -42,7 +43,6 @@ def dataset(tmp_path_factory):
     write_zip(f"{raw}/monthly/1h/{sym}/{sym}-1h-2024-12.zip", h)
     write_zip(f"{raw}/daily/1h/{sym}/{sym}-1h-2025-01-01.zip", [kline(T1, HOUR, 300, "us")])
     # Synthetic manifest and checksum sidecars; no network.
-    from pathlib import Path
     records = []
     for p in sorted(Path(raw).rglob("*.zip")):
         rel = p.relative_to(raw).as_posix()
@@ -119,24 +119,51 @@ def test_bucket_anchors():
     assert mo["expected_1m_candles"].to_pylist() == [31 * 1440, 29 * 1440]
 
 
-def test_fetch_from_manifest_verifies(tmp_path):
-    src = tmp_path / "src"; src.mkdir()
-    good = src / "A-1m-2024-01.zip"; good.write_bytes(b"good-bytes")
-    bad = src / "B-1m-2024-01.zip"; bad.write_bytes(b"tampered")
-    for f, content in ((good, b"good-bytes"), (bad, b"original")):
-        (src / (f.name + ".CHECKSUM")).write_text(f"{hashlib.sha256(content).hexdigest()}  {f.name}\n")
+def test_fetch_from_manifest_verifies(tmp_path, monkeypatch):
+    good = "X-1m-2024-01.zip"
+    bad = "X-1m-2024-02.zip"
+    responses = {}
     man = tmp_path / "manifest.csv"
     with open(man, "w", newline="") as fh:
         w = csv.DictWriter(fh, fieldnames=["file", "source_url", "sha256_official"]); w.writeheader()
-        for f, content in ((good, b"good-bytes"), (bad, b"original")):
-            w.writerow({"file": f"monthly/1m/X/{f.name}", "source_url": f.as_uri(),
-                        "sha256_official": hashlib.sha256(content).hexdigest()})
+        for file, content, served in ((good, b"good-bytes", b"good-bytes"), (bad, b"original", b"tampered")):
+            digest = hashlib.sha256(content).hexdigest()
+            url = f"https://data.binance.vision/data/spot/monthly/klines/X/1m/{file}"
+            responses[url] = served
+            responses[url + ".CHECKSUM"] = f"{digest}  {file}\n".encode()
+            w.writerow({"file": f"monthly/1m/X/{file}", "source_url": url, "sha256_official": digest})
+    monkeypatch.setattr(ffm, "get", responses.__getitem__)
     root = str(tmp_path / "root")
     assert ffm.main(root, str(man)) == 1                                  # tampered file rejected
-    assert os.path.exists(f"{root}/raw/monthly/1m/X/{good.name}")
-    assert not os.path.exists(f"{root}/raw/monthly/1m/X/{bad.name}")
+    assert os.path.exists(f"{root}/raw/monthly/1m/X/{good}")
+    assert not os.path.exists(f"{root}/raw/monthly/1m/X/{bad}")
     rows = list(csv.DictReader(open(man)))
+    responses.clear()
     assert ffm.process(root, rows[0])[0] == "already_verified"            # no re-download
+
+
+@pytest.mark.parametrize("case", ["outside_path", "unknown_host", "wrong_checksum_name"])
+def test_fetch_manifest_validation_prevents_unverified_writes(tmp_path, monkeypatch, case):
+    name = "X-1m-2024-01.zip"
+    digest = hashlib.sha256(b"archive").hexdigest()
+    url = f"https://data.binance.vision/data/spot/monthly/klines/X/1m/{name}"
+    row = {"file": f"monthly/1m/X/{name}", "source_url": url, "sha256_official": digest}
+    if case == "outside_path":
+        row["file"] = "../" + name
+    if case == "unknown_host":
+        row["source_url"] = url.replace("data.binance.vision", "example.invalid")
+    requests = []
+
+    def get(request_url):
+        requests.append(request_url)
+        assert request_url == url + ".CHECKSUM"
+        return f"{digest}  wrong.zip\n".encode()
+
+    monkeypatch.setattr(ffm, "get", get)
+    result, _ = ffm.process(tmp_path, row)
+    assert result == ("checksum_file_disagrees_with_manifest" if case == "wrong_checksum_name" else "error")
+    assert requests == ([url + ".CHECKSUM"] if case == "wrong_checksum_name" else [])
+    assert not (tmp_path / "raw").exists()
 
 
 @pytest.mark.parametrize("case", ["offset", "duplicate", "short", "invalid"])
@@ -157,7 +184,6 @@ def test_full_count_is_not_proof_of_completeness(case):
 
 
 def test_unlisted_zip_rejected(dataset):
-    from pathlib import Path
     root, sym, _ = dataset
     build.configure(root, sym)
     extra = Path(root) / "raw/monthly/1m" / sym / "extra.zip"
@@ -170,7 +196,6 @@ def test_unlisted_zip_rejected(dataset):
 
 
 def test_corrupted_zip_rejected(dataset):
-    from pathlib import Path
     root, sym, _ = dataset
     build.configure(root, sym)
     path = Path(build.verified_inputs("1m")[0])
@@ -189,3 +214,149 @@ def test_output_hash_mismatch_fails(tmp_path):
     sums.write_text(hashlib.sha256(b"expected").hexdigest() + "  output\n")
     result = subprocess.run([sys.executable, os.path.join(PIPE, "verify_outputs.py"), str(tmp_path), str(sums)])
     assert result.returncode == 1
+
+
+def listed_archive(root, lines, *, period="2025-01-01", member=None):
+    name = f"TESTUSDT-1m-{period}.zip"
+    rel = f"daily/1m/TESTUSDT/{name}"
+    path = root / "raw" / rel
+    if member is None:
+        write_zip(path, lines)
+    else:
+        path.parent.mkdir(parents=True)
+        with zipfile.ZipFile(path, "w") as archive:
+            archive.writestr(member, "\n".join(lines) + "\n")
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    path.with_suffix(".zip.CHECKSUM").write_text(f"{digest}  {name}\n")
+    record = dict(kind="daily", interval="1m", symbol="TESTUSDT", file=rel,
+                  source_url=f"https://data.binance.vision/data/spot/daily/klines/TESTUSDT/1m/{name}",
+                  bytes=path.stat().st_size, sha256_local=digest, sha256_official=digest, checksum_match="True")
+    manifest = root / "manifest/download_manifest.csv"
+    manifest.parent.mkdir()
+    with manifest.open("w", newline="") as file:
+        writer = csv.DictWriter(file, fieldnames=list(record))
+        writer.writeheader()
+        writer.writerow(record)
+    build.configure(str(root), "TESTUSDT")
+    return path
+
+
+@pytest.mark.parametrize(("case", "error"), [
+    ("wrong_member", "ZIP contents"),
+    ("wrong_sidecar_name", "verification failed"),
+    ("other_day", "outside manifest period"),
+    ("wrong_time_unit", "outside manifest period"),
+    ("invalid_row", "invalid opening timestamp"),
+    ("invalid_calendar_date", "Invalid manifest period"),
+    ("raw_symlink", "Unsafe raw directory"),
+    ("sidecar_symlink", "Missing or unsafe input"),
+])
+def test_archive_structure_rejected_even_with_local_fixture(tmp_path, case, error):
+    time = T1 + 24 * HOUR if case == "other_day" else T1
+    unit = "ms" if case == "wrong_time_unit" else "us"
+    row = kline(time, MIN, 100, unit)
+    lines = [row]
+    if case == "invalid_row":
+        lines.append("bad," + row.split(",", 1)[1])
+    period = "2025-02-30" if case == "invalid_calendar_date" else "2025-01-01"
+    path = listed_archive(tmp_path, lines, period=period, member="different.csv" if case == "wrong_member" else None)
+    sidecar = path.with_suffix(".zip.CHECKSUM")
+    if case == "wrong_sidecar_name":
+        sidecar.write_text(sidecar.read_text().replace(path.name, "different.zip"))
+    if case == "raw_symlink":
+        raw = tmp_path / "raw"
+        outside = raw.rename(tmp_path / "elsewhere")
+        raw.symlink_to(outside, target_is_directory=True)
+    if case == "sidecar_symlink":
+        elsewhere = sidecar.rename(tmp_path / "outside.checksum")
+        sidecar.symlink_to(elsewhere)
+    with pytest.raises(ValueError, match=error):
+        build.load("1m")
+
+
+def test_archive_parser_uses_verified_snapshot(tmp_path, monkeypatch):
+    path = listed_archive(tmp_path, [kline(T1, MIN, 100, "us")])
+    verify_zip = build._verified_zip
+
+    def replace_after_verification(*args):
+        data = verify_zip(*args)
+        write_zip(path, [kline(T1, MIN, 999, "us")])
+        return data
+
+    monkeypatch.setattr(build, "_verified_zip", replace_after_verification)
+    table, _ = build.load("1m")
+    assert table["open"][0].as_py() == 100
+
+
+def test_only_off_grid_rows_have_no_aligned_coverage(tmp_path):
+    listed_archive(tmp_path, [kline(T1 + 1234, MIN, 100, "us")])
+    table, _ = build.load("1m")
+    _, flags, report = build.checks(table, MIN)
+    assert flags["is_misaligned"].tolist() == [True]
+    assert report["expected_aligned_slots"] == 0
+    assert report["coverage_pct_aligned"] is None
+
+
+def test_submillisecond_open_blocks_derived_completeness(tmp_path):
+    lines = [kline(T1 + i * MIN, MIN, 100 + i, "us") for i in range(60)]
+    fields = lines[0].split(",")
+    for i in (0, 6):
+        fields[i] = str(int(fields[i]) + 1)
+    lines[0] = ",".join(fields)
+    listed_archive(tmp_path, lines)
+    table, _ = build.load("1m")
+    table, flags, _ = build.checks(table, MIN)
+    for flag, values in flags.items():
+        table = table.append_column(flag, pa.array(values))
+    derived = build.aggregate(table, "1h")
+    assert derived["n_1m_candles"].to_pylist() == [60]
+    assert derived["has_misaligned_1m_source"].to_pylist() == [True]
+    assert derived["is_complete"].to_pylist() == [False]
+    with pytest.raises(ValueError, match="sorted by time"):
+        build.aggregate(table.take(list(reversed(range(60)))), "1h")
+
+
+def test_conflicting_duplicates_do_not_count_as_negative_gaps(tmp_path):
+    lines = [kline(T1 + i * MIN, MIN, 100 + i, "us") for i in range(60) if i != 1]
+    lines.insert(1, kline(T1, MIN, 200, "us"))
+    listed_archive(tmp_path, lines)
+    table, _ = build.load("1m")
+    table, flags, report = build.checks(table, MIN)
+    assert len(report["conflicting_duplicate_keys"]) == 1
+    assert report["missing_aligned_slots"] == 1
+    assert [gap["missing_slots"] for gap in report["gaps"]] == [1]
+    for name, values in flags.items():
+        table = table.append_column(name, pa.array(values))
+    assert build.aggregate(table, "1h")["is_complete"].to_pylist() == [False]
+
+
+@pytest.mark.parametrize("case", ["matching", "missing", "empty", "duplicate", "outside", "symlink"])
+def test_output_verifier_rejects_unusable_baseline(tmp_path, case):
+    root = tmp_path / "outputs"
+    root.mkdir()
+    data = b"expected"
+    digest = hashlib.sha256(data).hexdigest()
+    outside = tmp_path / "unlisted"
+    outside.write_bytes(data)
+    output = root / "result"
+    if case == "symlink":
+        output.symlink_to(outside)
+    elif case != "missing":
+        output.write_bytes(data)
+    name = "../unlisted" if case == "outside" else "result"
+    entry = f"{digest}  {name}\n"
+    sums = tmp_path / "sums"
+    sums.write_text("" if case == "empty" else entry * (2 if case == "duplicate" else 1))
+    result = subprocess.run([sys.executable, "-I", os.path.join(PIPE, "verify_outputs.py"), str(root), str(sums)],
+                            capture_output=True, text=True)
+    assert result.returncode == (0 if case == "matching" else 1)
+
+
+def test_february_report_refuses_unlisted_archives(tmp_path):
+    path = tmp_path / "raw/monthly/1h/BTCUSDT/BTCUSDT-1h-2018-01.zip"
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b"not read")
+    result = subprocess.run([sys.executable, "-I", os.path.join(PIPE, "feb2018.py"), str(tmp_path)],
+                            capture_output=True, text=True)
+    assert result.returncode == 1
+    assert "Missing or unsafe download manifest" in result.stderr

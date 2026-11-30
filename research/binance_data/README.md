@@ -12,8 +12,10 @@ The historical V1 hashes and reports below are retained for provenance. This bra
 changes completeness flags and raw input validation, so a new independently
 reviewed baseline is required before accepting a rebuild. The setup script now
 fails on any mismatch; it does not silently bless new hashes. Build inputs must
-match the manifest and local checksum files exactly; a full row count alone no
-longer qualifies an irregular or duplicate bucket as complete. Do not use this
+match the manifest and local checksum files exactly. The builder parses the
+verified bytes and checks that candle opens belong to the declared archive
+period. A complete bucket requires each aligned minute exactly once, with
+valid source candles. Do not use this
 candidate for backtests before synthetic tests and authorized dataset validation
 have passed. No new data access is authorized by these code changes.
 
@@ -46,7 +48,8 @@ Steps:
 3. Downloads **exactly the files in the manifest** from data.binance.vision. Each file is kept only if its SHA-256 equals the manifest, and files already verified are skipped.
 4. Builds the Parquet datasets
 5. Writes the reports
-6. Compares every output with `OUTPUT_SHA256SUMS`. Expected result: `identical: 164, differ: 0`.
+6. Compares the listed outputs with `OUTPUT_SHA256SUMS`. That file records the
+   historical V1 baseline. A V2 rebuild needs an independently reviewed baseline.
 
 The script writes only inside the data folder you give it. It is safe to re-run.
 
@@ -68,7 +71,7 @@ reports/                      full reports, including per-candle mismatch lists
 
 - **No gap filling.** Missing candles stay missing. A partial bucket is kept with `is_complete=false`, plus `n_1m_candles` and `expected_1m_candles`.
 - **No silent corrections.** Anomalies are flagged per row: `is_misaligned`, `is_irregular_duration`, `is_invalid_ohlcv` and `is_zero_volume`. Derived buckets also carry `has_misaligned_1m_source`.
-- **Timestamps.** Binance files use milliseconds up to 2024 and microseconds from 2025-01. Both are normalized to ms UTC (`open_time`, `close_time`), and the original values are kept in `raw_open_time` and `raw_close_time` with a `time_unit` column. No sub-millisecond precision exists to lose: this is checked.
+- **Timestamps.** Binance files use milliseconds up to 2024 and microseconds from 2025-01. Both are normalized to ms UTC (`open_time`, `close_time`), and the original values are kept in `raw_open_time` and `raw_close_time` with a `time_unit` column. A sub-millisecond opening is flagged as misaligned.
 - **Exact checks.** Validation and the 1m→1h comparison use exact 8-decimal arithmetic. Parquet stores float64.
 - **Exact duplicates** would be dropped and counted, and conflicting duplicates kept and listed. Neither occurs in this snapshot.
 - **Bucket anchors match Binance.** Time buckets are UTC. 3d buckets start on days where (days since 1970) mod 3 = 1, weeks start Monday, and months are calendar months. This was checked against official 3d and 1w files.

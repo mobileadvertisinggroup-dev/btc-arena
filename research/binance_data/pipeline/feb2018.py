@@ -1,16 +1,20 @@
-import zipfile, json, sys, numpy as np
+import json, runpy, sys, numpy as np
+from pathlib import Path
+
+# Load the sibling verifier by its exact path so this works under python -I.
+verifier = runpy.run_path(str(Path(__file__).with_name("build.py")))
 ROOT = sys.argv[1]
 iso = lambda ms: str(np.datetime64(int(ms), "ms")) + "Z"
 out = {}
 for sym in ["BTCUSDT", "ETHUSDT", "BNBUSDT", "LTCUSDT"]:
+    verifier["configure"](ROOT, sym)
     out[sym] = {}
     for iv, step in (("1h", 3600000), ("1m", 60000)):
         rows = []
-        for mon in ("2018-01", "2018-02", "2018-03"):
-            f = f"{ROOT}/raw/monthly/{iv}/{sym}/{sym}-{iv}-{mon}.zip"
-            with zipfile.ZipFile(f) as z:
-                for line in z.read(z.namelist()[0]).decode().splitlines():
-                    c = line.split(","); rows.append((int(c[0]), int(c[6]), c[1], c[4], c[5], f.split("/")[-1]))
+        filenames = {f"{sym}-{iv}-{month}.zip" for month in ("2018-01", "2018-02", "2018-03")}
+        for path, _, data in verifier["verified_csvs"](iv, filenames=filenames):
+            for line in data.decode().splitlines():
+                c = line.split(","); rows.append((int(c[0]), int(c[6]), c[1], c[4], c[5], path.name))
         rows.sort()
         o = np.array([r[0] for r in rows]); c = np.array([r[1] for r in rows])
         mis = np.nonzero(o % step)[0]
@@ -20,7 +24,7 @@ for sym in ["BTCUSDT", "ETHUSDT", "BNBUSDT", "LTCUSDT"]:
             i0, i1 = mis[0], mis[-1]
             info.update({"first_misaligned_open": iso(o[i0]), "raw_first_misaligned_open": int(o[i0]),
                          "offset_from_grid_ms": int(o[i0] % step), "last_misaligned_open": iso(o[i1]),
-                         "first_realigned_open": iso(o[i1 + 1]),
+                         "first_realigned_open": iso(o[i1 + 1]) if i1 + 1 < len(o) else None,
                          "offset_consistent": bool(len(set((o[mis] % step).tolist())) == 1),
                          "files": sorted({rows[i][5] for i in mis})})
         info["irregular_duration_candles"] = [{"open": iso(o[i]), "close": iso(c[i]), "raw_open": int(o[i]),
