@@ -6,6 +6,17 @@ Reproducible preparation of Binance spot klines for 10 coins (BTC, ETH, BNB, SOL
 **This folder contains no market data.** Raw Binance ZIP files, Parquet files and per-candle reports are excluded
 (see `.gitignore`) and are rebuilt locally with `setup_and_prepare.sh`.
 
+## V2 hardening — candidate, not an accepted dataset
+
+The historical V1 hashes and reports below are retained for provenance. This branch
+changes completeness flags and raw input validation, so a new independently
+reviewed baseline is required before accepting a rebuild. The setup script now
+fails on any mismatch; it does not silently bless new hashes. Build inputs must
+match the manifest and local checksum files exactly; a full row count alone no
+longer qualifies an irregular or duplicate bucket as complete. Do not use this
+candidate for backtests before synthetic tests and authorized dataset validation
+have passed. No new data access is authorized by these code changes.
+
 ## What is here
 
 | Path | Contents |
