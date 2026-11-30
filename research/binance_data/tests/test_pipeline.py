@@ -41,6 +41,20 @@ def dataset(tmp_path_factory):
     h = [kline(T0, HOUR, 100), kline(T0 + HOUR, HOUR, 555)]
     write_zip(f"{raw}/monthly/1h/{sym}/{sym}-1h-2024-12.zip", h)
     write_zip(f"{raw}/daily/1h/{sym}/{sym}-1h-2025-01-01.zip", [kline(T1, HOUR, 300, "us")])
+    # Synthetic manifest and checksum sidecars; no network.
+    from pathlib import Path
+    records = []
+    for p in sorted(Path(raw).rglob("*.zip")):
+        rel = p.relative_to(raw).as_posix()
+        kind, iv, symbol, name = rel.split("/")
+        digest = hashlib.sha256(p.read_bytes()).hexdigest()
+        Path(str(p) + ".CHECKSUM").write_text(f"{digest}  {name}\n")
+        records.append(dict(kind=kind, interval=iv, symbol=symbol, file=rel,
+            source_url=f"https://data.binance.vision/data/spot/{kind}/klines/{symbol}/{iv}/{name}",
+            bytes=p.stat().st_size, sha256_local=digest, sha256_official=digest, checksum_match="True"))
+    os.makedirs(f"{root}/manifest")
+    with open(f"{root}/manifest/download_manifest.csv", "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=list(records[0])); w.writeheader(); w.writerows(records)
     subprocess.run([sys.executable, "-I", os.path.join(PIPE, "build.py"), root, sym], check=True)
     rep = json.load(open(f"{root}/reports/json/{sym}.json"))
     return root, sym, rep
@@ -93,7 +107,9 @@ def test_bucket_anchors():
     dec = pa.array([1, 1, 1], pa.int64()).cast(build.DEC)
     t = pa.table({"open_time_ms": o, "open": dec, "high": dec, "low": dec, "close": dec, "volume": dec,
                   "quote_volume": dec, "trades": pa.array([1, 1, 1]), "taker_buy_base_volume": dec,
-                  "taker_buy_quote_volume": dec})
+                  "taker_buy_quote_volume": dec,
+                  "is_misaligned": [False]*3, "is_irregular_duration": [False]*3,
+                  "is_invalid_ohlcv": [False]*3})
     w = build.aggregate(t, "1w")["open_time_ms"].to_pylist()
     assert w == [days("2024-01-01"), days("2024-01-08"), days("2024-02-26")]   # Mondays
     d3 = build.aggregate(t, "3d")["open_time_ms"].to_pylist()
@@ -121,3 +137,55 @@ def test_fetch_from_manifest_verifies(tmp_path):
     assert not os.path.exists(f"{root}/raw/monthly/1m/X/{bad.name}")
     rows = list(csv.DictReader(open(man)))
     assert ffm.process(root, rows[0])[0] == "already_verified"            # no re-download
+
+
+@pytest.mark.parametrize("case", ["offset", "duplicate", "short", "invalid"])
+def test_full_count_is_not_proof_of_completeness(case):
+    opens = T0 + np.arange(60, dtype=np.int64) * MIN
+    if case == "offset": opens += 1000
+    if case == "duplicate": opens[15] = opens[14]
+    dec = pa.array([1]*60, pa.int64()).cast(build.DEC)
+    short = [False]*60; invalid = [False]*60
+    if case == "short": short[15] = True
+    if case == "invalid": invalid[15] = True
+    t = pa.table({"open_time_ms": opens, "open": dec, "high": dec, "low": dec,
+        "close": dec, "volume": dec, "quote_volume": dec, "trades": pa.array([1]*60),
+        "taker_buy_base_volume": dec, "taker_buy_quote_volume": dec,
+        "is_misaligned": (opens % MIN != 0), "is_irregular_duration": short,
+        "is_invalid_ohlcv": invalid})
+    assert build.aggregate(t, "1h")["is_complete"].to_pylist() == [False]
+
+
+def test_unlisted_zip_rejected(dataset):
+    from pathlib import Path
+    root, sym, _ = dataset
+    build.configure(root, sym)
+    extra = Path(root) / "raw/monthly/1m" / sym / "extra.zip"
+    extra.write_bytes(b"synthetic")
+    try:
+        with pytest.raises(ValueError, match="ZIP set differ"):
+            build.verified_inputs("1m")
+    finally:
+        extra.unlink()
+
+
+def test_corrupted_zip_rejected(dataset):
+    from pathlib import Path
+    root, sym, _ = dataset
+    build.configure(root, sym)
+    path = Path(build.verified_inputs("1m")[0])
+    old = path.read_bytes()
+    try:
+        path.write_bytes(old + b"tamper")
+        with pytest.raises(ValueError, match="verification failed"):
+            build.verified_inputs("1m")
+    finally:
+        path.write_bytes(old)
+
+
+def test_output_hash_mismatch_fails(tmp_path):
+    (tmp_path / "output").write_bytes(b"changed")
+    sums = tmp_path / "sums"
+    sums.write_text(hashlib.sha256(b"expected").hexdigest() + "  output\n")
+    result = subprocess.run([sys.executable, os.path.join(PIPE, "verify_outputs.py"), str(tmp_path), str(sums)])
+    assert result.returncode == 1
