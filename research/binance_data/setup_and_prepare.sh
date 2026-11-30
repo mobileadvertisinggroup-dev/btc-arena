@@ -33,6 +33,7 @@ echo "[6/7] Reports"
 "$VPY" -I "$REPO_DIR/pipeline/report.py" "$DATA_ROOT"
 
 echo "[7/7] Compare outputs with the committed hashes"
-"$VPY" -I "$REPO_DIR/pipeline/verify_outputs.py" "$DATA_ROOT" "$REPO_DIR/OUTPUT_SHA256SUMS" \
-  || echo "NOTE: differences usually mean different library versions; raw files were still verified in step 4."
+# Existing hashes are the historical V1 baseline; changed quality flags require
+# a separately reviewed V2 baseline. Never announce success on a mismatch.
+"$VPY" -I "$REPO_DIR/pipeline/verify_outputs.py" "$DATA_ROOT" "$REPO_DIR/OUTPUT_SHA256SUMS"
 echo "Done. Data is in $DATA_ROOT"
